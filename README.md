@@ -1,5 +1,7 @@
 # iOS on iPod nano
 
+⚠️ Due to reports of bricking on certain iPod nano configuration, downloads have been temporarily pulled. An unbrick tool and fixes are in the works, and downloads will be made available again after fixes and unbrick tool become available. Please refrain from installing iOS on iPod nano until fixes become available.
+
 ![Screenshot of iOS on iPod nano](resources/iOS-on-iPod-nano.png)
 
 Say hello to the world’s lightest iOS device at just 31 grams. When running iPhone OS 1 up to iOS 10, iPod nano 7th generation transforms into an entirely different class of device, letting you take iconic iOS apps and games wherever you go. iOS on iPod nano supports GPU acceleration with OpenGL ES 1.1, multi-touch, storage, audio, microphone, accelerometer, and USB.
