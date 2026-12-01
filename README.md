@@ -10,8 +10,10 @@ Contributions are welcome! See [Contributing to iOS on iPod nano](#contributing-
 
 ## Installing iOS on iPod nano
 
+⏳ A small number of iPod nano 7th generation (2012) may no longer start up after installing iOS. If your iPod nano no longer starts up, [follow recovery instructions here](https://github.com/nfzerox/iOSOniPodNano/issues/2#issuecomment-7251043649). Direct downloads have been temporarily removed, and will be reissued after fixes become available.
+
 1. [Install the latest version of NanoApps](https://github.com/nfzerox/NanoApps#download-and-install-nanoapps) on iPod nano.
-2. [Download your favorite iOS release](https://github.com/nfzerox/iOSOniPodNano/releases). Unzip it, and copy the "iOS" folder to the top level of your iPod's disk in Finder or File Explorer.
+2. [Download your favorite iOS release](https://github.com/nfzerox/iOSOniPodNano/releases) (temporarily removed). Unzip it, and copy the "iOS" folder to the top level of your iPod's disk in Finder or File Explorer.
 3. Open the iOS app on iPod nano, choose a version of iOS, and tap Boot.
 
 To restart from iOS back to nanoOS, press and hold Home and Power. To allow iPod nano to be locked and put into sleep, turn off Settings > Advanced > Skip Lock.

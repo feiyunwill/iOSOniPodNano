@@ -139,6 +139,16 @@ if [ "$(uname -s)" = "Darwin" ]; then
     SDLFLAG="--enable-sdl"
     AUDIODRV="coreaudio"        # host sound (nano7 audiodev=, Session 66)
 fi
+# QEMU 9.1.2's configure (python/scripts/mkvenv.py) needs distlib.scripts and
+# distlib.version. pip 26+ vendors a trimmed distlib without version.py, so on a
+# fresh Homebrew Python configure fails with "found no usable distlib, please
+# install it". Install the standalone package into the Python configure will use.
+PYBIN="${PYFLAG#--python=}"; [ -n "$PYBIN" ] || PYBIN="$(command -v python3)"
+if ! "$PYBIN" -c "import distlib.scripts, distlib.version" >/dev/null 2>&1; then
+    echo "[build] installing distlib for $PYBIN (QEMU configure dependency)"
+    "$PYBIN" -m pip install --quiet --break-system-packages distlib \
+        || "$PYBIN" -m pip install --quiet --user distlib
+fi
 CONF=(--target-list=arm-softmmu
       --disable-user --disable-docs --disable-guest-agent
       --disable-slirp $SDLFLAG --disable-gtk --disable-opengl
