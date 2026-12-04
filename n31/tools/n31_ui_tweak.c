@@ -712,36 +712,82 @@ static void n31_screenshot_mode_notify_cb(void *center, void *observer, void *na
  * the display; auto-unlock immediately on undimScreen (wake) or on non-dimmed boot. */
 static IMP gOrigAwayUndim = NULL;
 static IMP gOrigAwayUndimU = NULL;
+static IMP gOrigAwayUndimArg = NULL;
 
 static void n31_away_auto_unlock(id away) {
-    if (!away || !n31_dont_lock_ever()) return;
+    static int in_unlock = 0;
+    if (!away || in_unlock || !n31_dont_lock_ever()) return;
     SEL s_isLocked = sel_registerName("isLocked");
     if (MSG_BOOL1(away, sel_registerName("respondsToSelector:"), (id)s_isLocked) &&
         !MSG_BOOL(away, s_isLocked))
         return;
+    in_unlock = 1;
     SEL s1 = sel_registerName("unlockWithSound:alertDisplay:isAutoUnlock:unlockType:");
     SEL s2 = sel_registerName("unlockWithSound:alertDisplay:");
+    SEL s2b = sel_registerName("unlockWithSound:bypassPinLock:");
     SEL s3 = sel_registerName("unlockWithSound:");
     SEL s4 = sel_registerName("setLocked:");
     if (MSG_BOOL1(away, sel_registerName("respondsToSelector:"), (id)s1)) {
         ((void (*)(id, SEL, BOOL, id, BOOL, int))objc_msgSend)(away, s1, 0, NULL, 1, 0);
     } else if (MSG_BOOL1(away, sel_registerName("respondsToSelector:"), (id)s2)) {
         ((void (*)(id, SEL, BOOL, id))objc_msgSend)(away, s2, 0, NULL);
+    } else if (MSG_BOOL1(away, sel_registerName("respondsToSelector:"), (id)s2b)) {
+        ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(away, s2b, 0, 1);
     } else if (MSG_BOOL1(away, sel_registerName("respondsToSelector:"), (id)s3)) {
         ((void (*)(id, SEL, BOOL))objc_msgSend)(away, s3, 0);
     } else if (MSG_BOOL1(away, sel_registerName("respondsToSelector:"), (id)s4)) {
         ((void (*)(id, SEL, int))objc_msgSend)(away, s4, 0);
     }
+    in_unlock = 0;
+}
+
+static void n31_away_auto_unlock_sel(id self, SEL _cmd) {
+    (void)_cmd;
+    n31_away_auto_unlock(self);
+}
+
+static void n31_schedule_away_auto_unlock(id self) {
+    if (!self || !n31_dont_lock_ever()) return;
+    SEL s_isLocked = sel_registerName("isLocked");
+    if (MSG_BOOL1(self, sel_registerName("respondsToSelector:"), (id)s_isLocked) &&
+        !MSG_BOOL(self, s_isLocked))
+        return;
+    SEL sAuto = sel_registerName("n31AutoUnlock");
+    if (MSG_BOOL1(self, sel_registerName("respondsToSelector:"), (id)sAuto)) {
+        Class clsNSObj = objc_getClass("NSObject");
+        if (clsNSObj) {
+            ((void (*)(id, SEL, id, SEL, id))objc_msgSend)(
+                (id)clsNSObj,
+                sel_registerName("cancelPreviousPerformRequestsWithTarget:selector:object:"),
+                self, sAuto, NULL);
+        }
+        ((void (*)(id, SEL, SEL, id, double))objc_msgSend)(
+            self, sel_registerName("performSelector:withObject:afterDelay:"),
+            sAuto, NULL, 0.05);
+    } else {
+        n31_away_auto_unlock(self);
+    }
 }
 
 static void hook_away_undim(id self, SEL _cmd) {
     if (gOrigAwayUndim) ((void (*)(id, SEL))gOrigAwayUndim)(self, _cmd);
-    if (n31_dont_lock_ever()) n31_away_auto_unlock(self);
+    if (n31_dont_lock_ever()) {
+        if (gOrigAwayUndimArg) n31_schedule_away_auto_unlock(self);
+        else n31_away_auto_unlock(self);
+    }
 }
 
 static void hook_away_undim_u(id self, SEL _cmd) {
     if (gOrigAwayUndimU) ((void (*)(id, SEL))gOrigAwayUndimU)(self, _cmd);
-    if (n31_dont_lock_ever()) n31_away_auto_unlock(self);
+    if (n31_dont_lock_ever()) {
+        if (gOrigAwayUndimArg) n31_schedule_away_auto_unlock(self);
+        else n31_away_auto_unlock(self);
+    }
+}
+
+static void hook_away_undim_arg(id self, SEL _cmd, BOOL arg) {
+    if (gOrigAwayUndimArg) ((void (*)(id, SEL, BOOL))gOrigAwayUndimArg)(self, _cmd, arg);
+    if (n31_dont_lock_ever()) n31_schedule_away_auto_unlock(self);
 }
 
 static void hook_away_lock(id self, SEL _cmd) {
@@ -757,22 +803,33 @@ static void hook_away_set_locked(id self, SEL _cmd, int locked) {
     if (gOrigAwaySetLocked) ((void (*)(id, SEL, int))gOrigAwaySetLocked)(self, _cmd, locked);
 }
 
+static int gBootSkipLockDone = 0;
+
 static void hook_away_front_locked4(id self, SEL _cmd, int a, int b, int c, int d) {
-    /* On boot (screen already on, not dimmed), skip showing Slide to Unlock */
-    if (a && n31_dont_lock_ever()) {
+    /* Skip only the initial boot auto-lock (c != 0); never swallow manual Power lock calls. */
+    if (a && c && !gBootSkipLockDone && n31_dont_lock_ever()) {
         SEL sDim = sel_registerName("isDimmed");
         int dimmed = (MSG_BOOL1(self, sel_registerName("respondsToSelector:"), (id)sDim) && MSG_BOOL(self, sDim)) ? 1 : 0;
-        if (!dimmed && !b) return;
+        if (!dimmed && !b) {
+            gBootSkipLockDone = 1;
+            return;
+        }
     }
+    if (a) gBootSkipLockDone = 1;
     if (gOrigAwayFrontLocked4) ((void (*)(id, SEL, int, int, int, int))gOrigAwayFrontLocked4)(self, _cmd, a, b, c, d);
 }
 
 static void hook_away_front_locked3(id self, SEL _cmd, int a, int b, int c) {
-    if (a && n31_dont_lock_ever()) {
+    /* Skip only the initial boot auto-lock (c != 0); keep manual Power locks intact. */
+    if (a && c && !gBootSkipLockDone && n31_dont_lock_ever()) {
         SEL sDim = sel_registerName("isDimmed");
         int dimmed = (MSG_BOOL1(self, sel_registerName("respondsToSelector:"), (id)sDim) && MSG_BOOL(self, sDim)) ? 1 : 0;
-        if (!dimmed && !b) return;
+        if (!dimmed && !b) {
+            gBootSkipLockDone = 1;
+            return;
+        }
     }
+    if (a) gBootSkipLockDone = 1;
     if (gOrigAwayFrontLocked3) ((void (*)(id, SEL, int, int, int))gOrigAwayFrontLocked3)(self, _cmd, a, b, c);
 }
 
@@ -797,22 +854,24 @@ static int n31_needs_keybag_bypass(void) {
 }
 
 static int hook_dev_locked(id self, SEL _cmd) {
-    if (n31_dont_lock_ever() || n31_needs_keybag_bypass()) return 0;
+    /* On iOS 1-3 (!SBIconListView), never spoof isDeviceLocked=0 so SBAwayController sleep/dim
+     * state transitions work natively; on iOS 4+, bypass missing KeyBag / Skip Lock passcode. */
+    if (objc_getClass("SBIconListView") && (n31_dont_lock_ever() || n31_needs_keybag_bypass())) return 0;
     return gOrigDevLocked ? ((int (*)(id, SEL))gOrigDevLocked)(self, _cmd) : 0;
 }
 
 static int hook_dev_blocked(id self, SEL _cmd) {
-    if (n31_dont_lock_ever() || n31_needs_keybag_bypass()) return 0;
+    if (objc_getClass("SBIconListView") && (n31_dont_lock_ever() || n31_needs_keybag_bypass())) return 0;
     return gOrigDevBlocked ? ((int (*)(id, SEL))gOrigDevBlocked)(self, _cmd) : 0;
 }
 
 static int hook_dev_locked_or_blocked(id self, SEL _cmd) {
-    if (n31_dont_lock_ever() || n31_needs_keybag_bypass()) return 0;
+    if (objc_getClass("SBIconListView") && (n31_dont_lock_ever() || n31_needs_keybag_bypass())) return 0;
     return gOrigDevLockedOrBlocked ? ((int (*)(id, SEL))gOrigDevLockedOrBlocked)(self, _cmd) : 0;
 }
 
 static int hook_dev_passcode(id self, SEL _cmd) {
-    if (n31_dont_lock_ever() || n31_needs_keybag_bypass()) return 0;
+    if (objc_getClass("SBIconListView") && (n31_dont_lock_ever() || n31_needs_keybag_bypass())) return 0;
     return gOrigDevPasscode ? ((int (*)(id, SEL))gOrigDevPasscode)(self, _cmd) : 0;
 }
 
@@ -1740,8 +1799,8 @@ static int gInLockBarFit = 0;
  * is scaled 0.75x (320 -> 240px), mouseUp:/touchesEnded: compares knob right-edge against
  * unscaled/scaled bar width mismatch and snaps back instead of unlocking / powering down.
  * If the user slid the knob past ~55% of the track (x >= 125px), cleanly complete unlock! */
-static void n31_knob_maybe_complete_unlock(id knob, float pre_x) {
-    if (!knob || !gNativeMode || pre_x < 125.0f) return;
+static void n31_knob_maybe_complete_unlock(id knob, float pre_x, float post_x) {
+    if (!knob || !gNativeMode) return;
     id bar = get_ivar_id(knob, "_track", 0);
     if (!bar) {
         id sup = MSG_ID(knob, sSuperview);
@@ -1750,6 +1809,15 @@ static void n31_knob_maybe_complete_unlock(id knob, float pre_x) {
         bar = sup;
     }
     if (!bar || !is_kind_of(bar, "TPBottomLockBar")) return;
+    int is_power_down = is_kind_of(bar, "TPTopLockBar");
+    if (!is_power_down) {
+        id bsup = MSG_ID(bar, sSuperview);
+        if (bsup && is_kind_of(bsup, "SBPowerDownView")) is_power_down = 1;
+    }
+    float thresh = is_power_down ? 125.0f : 95.0f;
+    if (pre_x < thresh) return;
+    /* Only force unlock if the knob snapped back instead of completing natively. */
+    if (post_x >= pre_x - 4.0f && post_x >= 120.0f) return;
     SEL sUnlock = sel_registerName("unlock");
     if (MSG_BOOL1(bar, sel_registerName("respondsToSelector:"), (id)sUnlock)) {
         MSG_VOID(bar, sUnlock);
@@ -1760,19 +1828,16 @@ static void hook_tp_knob_mouse_up(id self, SEL _cmd, void *ev) {
     float pre_x = msg_rect(self, sFrame).origin.x;
     if (gOrigTPKnobMouseUp)
         ((void (*)(id, SEL, void *))gOrigTPKnobMouseUp)(self, _cmd, ev);
-    if (pre_x >= 125.0f && msg_rect(self, sFrame).origin.x < 120.0f) {
-        /* Original mouseUp snapped the knob back instead of unlocking! */
-        n31_knob_maybe_complete_unlock(self, pre_x);
-    }
+    float post_x = msg_rect(self, sFrame).origin.x;
+    n31_knob_maybe_complete_unlock(self, pre_x, post_x);
 }
 
 static void hook_tp_knob_touches_ended(id self, SEL _cmd, id touches, id ev) {
     float pre_x = msg_rect(self, sFrame).origin.x;
     if (gOrigTPKnobTouchesEnded)
         ((void (*)(id, SEL, id, id))gOrigTPKnobTouchesEnded)(self, _cmd, touches, ev);
-    if (pre_x >= 125.0f && msg_rect(self, sFrame).origin.x < 120.0f) {
-        n31_knob_maybe_complete_unlock(self, pre_x);
-    }
+    float post_x = msg_rect(self, sFrame).origin.x;
+    n31_knob_maybe_complete_unlock(self, pre_x, post_x);
 }
 
 static void hook_tp_knob_set_frame(id self, SEL _cmd, CGRect f) {
@@ -3017,6 +3082,47 @@ static void n31_hook_sb_imgv_layout(id self, SEL _cmd) {
 /* --- Notes (iOS 2-6): Torn-paper / bottom-bar left margin alignment + 4-button bottom bar --- */
 static IMP n31_orig_notes_bg_layout = NULL;
 static IMP n31_orig_notes_nav_layout = NULL;
+static IMP n31_orig_notes_tbl_layout = NULL;
+static IMP n31_orig_notes_list_tbl_layout = NULL;
+
+static void n31_center_notes_empty_label(id self) {
+    if (!self || !n31_is_240w_mode()) return;
+    CGRect tb = msg_rect(self, sBounds);
+    if (tb.size.w < 100.0f) return;
+    id empty = get_ivar_id(self, "_emptyContentLabel", 0);
+    if (!empty) empty = get_ivar_id(self, "_emptyLabel", 0);
+    if (empty && is_kind_of(empty, "UILabel")) {
+        CGRect f = msg_rect(empty, sFrame);
+        f.origin.x = 0.0f;
+        f.size.w = tb.size.w;
+        MSG_SET_RECT(empty, sSetFrame, f);
+        ((void (*)(id, SEL, int))objc_msgSend)(empty, sel_registerName("setTextAlignment:"), 1);
+    }
+    id subs = MSG_ID(self, sSubviews);
+    if (!subs) return;
+    unsigned n = MSG_UINT(subs, sCount);
+    for (unsigned i = 0; i < n; i++) {
+        id v = MSG_ID_UINT(subs, sObjAtIdx, i);
+        if (!v || v == empty || !is_kind_of(v, "UILabel")) continue;
+        CGRect f = msg_rect(v, sFrame);
+        if (f.origin.y >= 40.0f && f.size.h >= 16.0f && f.size.h <= 80.0f) {
+            f.origin.x = 0.0f;
+            f.size.w = tb.size.w;
+            MSG_SET_RECT(v, sSetFrame, f);
+            ((void (*)(id, SEL, int))objc_msgSend)(v, sel_registerName("setTextAlignment:"), 1);
+        }
+    }
+}
+
+static void n31_hook_notes_tbl_layout(id self, SEL _cmd) {
+    if (n31_orig_notes_tbl_layout) ((void (*)(id, SEL))n31_orig_notes_tbl_layout)(self, _cmd);
+    n31_center_notes_empty_label(self);
+}
+
+static void n31_hook_notes_list_tbl_layout(id self, SEL _cmd) {
+    if (n31_orig_notes_list_tbl_layout) ((void (*)(id, SEL))n31_orig_notes_list_tbl_layout)(self, _cmd);
+    n31_center_notes_empty_label(self);
+}
 
 static void n31_hook_notes_bg_layout(id self, SEL _cmd) {
     if (n31_orig_notes_bg_layout) ((void (*)(id, SEL))n31_orig_notes_bg_layout)(self, _cmd);
@@ -6748,6 +6854,12 @@ static void n31_install_global_system_hooks(const char *bid) {
             gOrigAwaySetLocked    = swizzle_inst("SBAwayController", "setLocked:", (IMP)hook_away_set_locked);
             gOrigAwayUndim        = swizzle_inst("SBAwayController", "undimScreen", (IMP)hook_away_undim);
             gOrigAwayUndimU       = swizzle_inst("SBAwayController", "_undimScreen", (IMP)hook_away_undim_u);
+            gOrigAwayUndimArg     = swizzle_inst("SBAwayController", "undimScreen:", (IMP)hook_away_undim_arg);
+            {
+                Class clsAway = objc_getClass("SBAwayController");
+                if (clsAway)
+                    class_addMethod(clsAway, sel_registerName("n31AutoUnlock"), (IMP)n31_away_auto_unlock_sel, "v@:");
+            }
             gOrigAwayFrontLocked4 = swizzle_inst("SBAwayController", "frontLocked:withAnimation:automatically:disableLockSound:", (IMP)hook_away_front_locked4);
             gOrigAwayFrontLocked3 = swizzle_inst("SBAwayController", "frontLocked:animate:automatically:", (IMP)hook_away_front_locked3);
             if (objc_getClass("SBDeviceLockController")) {
@@ -6993,8 +7105,10 @@ static void n31_ui_setup_once(void) {
     }
 
     if (bid && strcmp(bid, "com.apple.mobilenotes") == 0) {
-        n31_orig_notes_bg_layout  = swizzle_inst("NotesBackgroundView", "layoutSubviews", (IMP)n31_hook_notes_bg_layout);
-        n31_orig_notes_nav_layout = swizzle_inst("NoteNavigationView", "layoutSubviews", (IMP)n31_hook_notes_nav_layout);
+        n31_orig_notes_bg_layout       = swizzle_inst("NotesBackgroundView", "layoutSubviews", (IMP)n31_hook_notes_bg_layout);
+        n31_orig_notes_nav_layout      = swizzle_inst("NoteNavigationView", "layoutSubviews", (IMP)n31_hook_notes_nav_layout);
+        n31_orig_notes_tbl_layout      = swizzle_inst("NotesTableView", "layoutSubviews", (IMP)n31_hook_notes_tbl_layout);
+        n31_orig_notes_list_tbl_layout = swizzle_inst("NotesListTableView", "layoutSubviews", (IMP)n31_hook_notes_list_tbl_layout);
     }
 
     if (bid && strcmp(bid, "com.apple.mobilecal") == 0) {

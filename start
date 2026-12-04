@@ -2,6 +2,7 @@
 """iOS on iPod nano (Beta) -- One-click setup, emulator, build, deploy & boot CLI.
 
 Runs on macOS from a fresh checkout with no pre-installed tools assumed.
+'./start unbrick' also runs on Linux and needs only python3 (helpers ship prebuilt).
 Automatically clones NanoApps as a dependency for building the untethered iOS.nanoapp.
 
 Commands:
@@ -11,6 +12,7 @@ Commands:
   ./start deploy [ver]        Build rootfs + safe wave-deploy to <iPod>/iOS/iOS <ver>.img [--size 6G]
   ./start boot [ver]          Boot <iPod>/iOS/iOS <ver>.img via untethered iOS.nanoapp (or --dfu)
   ./start nanoboot [ver]      Build/install untethered iOS.nanoapp (--launch / --auto-launch / --read-log)
+  ./start unbrick             Recover an iPod nano 7G stuck on Apple logo via DFU (--dry-run to scan only)
   ./start rootfs [ver]        Download IPSW(s) and build local rootfs image only
   ./start build               Build ld64, mbedTLS, XNU kernel, bundle, and n31 tools
   ./start build-emu           Build vendored NanoEmu (third_party/NanoEmu)
@@ -18,6 +20,7 @@ Commands:
   ./start reboot              Gracefully reboot iPod from iOS back to RetailOS
   ./start status              Show built images, binaries, and connected iPod status
 """
+from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
@@ -298,7 +301,120 @@ def _env_with_brew() -> dict[str, str]:
     if os.path.isdir(lib_dir):
         prev = env.get("DYLD_FALLBACK_LIBRARY_PATH", "")
         env["DYLD_FALLBACK_LIBRARY_PATH"] = f"{lib_dir}:{prev}" if prev else lib_dir
+    pc_dirs = [d for d in (f"{prefix}/lib/pkgconfig", f"{prefix}/opt/libusb/lib/pkgconfig") if os.path.isdir(d)]
+    if pc_dirs:
+        prev_pc = env.get("PKG_CONFIG_PATH", "")
+        joined = os.pathsep.join(pc_dirs)
+        env["PKG_CONFIG_PATH"] = f"{joined}:{prev_pc}" if prev_pc else joined
     return env
+
+
+def ensure_unbrick_deps() -> bool:
+    """'./start unbrick' needs only python3: the USB helpers ship prebuilt.
+
+    n31/prebuilt/unbrick/ carries wInd3x (macOS universal, Linux x86_64/arm64),
+    U-Boot, the recovery payloads and libusb; pyusb is vendored. Only hosts
+    without a prebuilt fall back to building from source.
+    """
+    import usb_host
+
+    tag = usb_host.host_tag()
+    print("\n=== Checking DFU Recovery Dependencies ===")
+    print(f"  Python                 {platform.python_version()} ({sys.executable})")
+    if tag is None:
+        print(f"ERROR: './start unbrick' supports macOS and Linux (x86_64/arm64), not "
+              f"{platform.system()} {platform.machine()}.")
+        if platform.system() == "Windows":
+            print("       Use a Linux live USB, or a Mac.")
+        return False
+    shared = ["u-boot.bin", "n31_recovery_scan.bin", "n31_recovery_erase.bin"]
+    have_all = usb_host.prebuilt("wInd3x") is not None and all(
+        (usb_host.PREBUILT_DIR / n).is_file() for n in shared)
+    if have_all:
+        print(f"  prebuilt helpers       ok (n31/prebuilt/unbrick, {tag})")
+    else:
+        print("  prebuilt helpers       MISSING -- building from source instead")
+        if platform.system() != "Darwin":
+            missing = [b for b in ("go", "arm-none-eabi-gcc", "make", "git") if not _have(b)]
+            if missing:
+                print(f"ERROR: install {' '.join(missing)} with your package manager, or re-clone the repo.")
+                return False
+        elif not _ensure_unbrick_source_deps():
+            return False
+    try:
+        usb_host.backend()
+        print("  libusb                 ok")
+    except RuntimeError as e:
+        print(f"  libusb                 MISSING\nERROR: {e}")
+        return False
+    return True
+
+
+def run_unbrick(extra_args: list[str] | None = None) -> int:
+    cmd = [sys.executable, str(N31 / "tools/unbrick_nano.py"), *(extra_args or [])]
+    env = _env_with_brew() if platform.system() == "Darwin" else os.environ.copy()
+    return _run(cmd, env=env, check=False).returncode
+
+
+def _ensure_unbrick_source_deps() -> bool:
+    """Homebrew toolchain for building the recovery helpers from source (macOS)."""
+
+    _ensure_brew_in_path()
+    print("\n=== Checking DFU Recovery Dependencies ===")
+
+    if not _have("brew"):
+        print("  Homebrew               MISSING")
+        if _confirm("  Install Homebrew now (required for libusb, go, and arm-none-eabi-gcc)?", default=True):
+            _run('/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"')
+            _ensure_brew_in_path()
+        if not _have("brew"):
+            print("    !! Homebrew is required to install DFU recovery dependencies automatically.")
+            return False
+
+    installed = _brew_installed_formulae()
+    unbrick_tools = [
+        ("arm-none-eabi-gcc", "arm-none-eabi-gcc"),
+        ("go",                "go"),
+        ("gmake",             "make"),
+        ("pkg-config",        "pkgconf"),
+    ]
+    unbrick_libs = ["libusb", "openssl@3"]
+    missing_pkgs = []
+    for binary, formula in unbrick_tools:
+        if _have(binary):
+            print(f"  {binary:<22} ok")
+        else:
+            print(f"  {binary:<22} MISSING (brew: {formula})")
+            if formula not in missing_pkgs:
+                missing_pkgs.append(formula)
+    for lib in unbrick_libs:
+        if lib in installed:
+            print(f"  brew:{lib:<17} ok")
+        else:
+            print(f"  brew:{lib:<17} MISSING")
+            if lib not in missing_pkgs:
+                missing_pkgs.append(lib)
+
+    if missing_pkgs:
+        print(f"\n  Installing recovery packages via Homebrew: {' '.join(missing_pkgs)}")
+        _run(["brew", "install", *missing_pkgs])
+        _ensure_brew_in_path()
+
+    if _venv_has("usb"):
+        print(f"  Python .venv (pyusb)   ok ({VENV})")
+    else:
+        py_bin = shutil.which("python3") or sys.executable
+        if not (VENV / "bin/python").exists():
+            print(f"  Creating local Python environment at {VENV}...")
+            _run([py_bin, "-m", "venv", str(VENV)])
+        print("  Installing pyusb into .venv...")
+        _run([str(VENV / "bin/pip"), "install", "--quiet", "pyusb"])
+        if not _venv_has("usb"):
+            print("    !! Failed to install pyusb into .venv.")
+            return False
+
+    os.environ["PATH"] = str(VENV / "bin") + os.pathsep + os.environ.get("PATH", "")
+    return True
 
 
 def ensure_kernel_and_tools(need_uboot: bool = False):
@@ -645,6 +761,7 @@ def interactive_menu():
         print("  7) Build RootFS Image Only")
         print("  8) Check / Install All Dependencies (including NanoApps)")
         print("  9) Reboot iPod from iOS back to RetailOS")
+        print("  u) Unbrick / Recover iPod nano 7G stuck on Apple logo (DFU)")
         print("  0) Workspace & Device Status")
         print("  q) Quit")
         choice = input("\nSelect [1]: ").strip().lower() or "1"
@@ -672,6 +789,9 @@ def interactive_menu():
                 cmd_deps(check_only=False, need_emu=True)
             elif choice == "9":
                 cmd_reboot()
+            elif choice == "u":
+                if ensure_unbrick_deps():
+                    run_unbrick()
             elif choice == "0":
                 cmd_status()
             elif choice in ("q", "quit", "exit"):
@@ -747,6 +867,14 @@ def main():
     sub.add_parser("reboot", help="Reboot connected iPod from iOS back to RetailOS")
     sub.add_parser("status", help="Show built artifacts and connected iPod status")
 
+    p_unb = sub.add_parser("unbrick", help="Recover an iPod nano 7G stuck on the Apple logo via DFU (zero data loss)")
+    p_unb.add_argument("--dry-run", "--selftest", dest="dry_run", action="store_true",
+                       help="Read-only NAND scan and analysis only (never erases anything)")
+    p_unb.add_argument("--analyze-report", default=None,
+                       help="Offline analysis of a saved scan_report.bin")
+    p_unb.add_argument("--yes-erase", action="store_true",
+                       help="Skip interactive ERASE confirmation prompt")
+
     args = ap.parse_args()
     if not args.cmd:
         interactive_menu()
@@ -789,6 +917,17 @@ def main():
         cmd_reboot()
     elif args.cmd == "status":
         cmd_status()
+    elif args.cmd == "unbrick":
+        if not args.analyze_report and not ensure_unbrick_deps():
+            sys.exit(1)
+        extra = []
+        if args.dry_run:
+            extra.append("--dry-run")
+        if args.analyze_report:
+            extra.extend(["--analyze-report", args.analyze_report])
+        if args.yes_erase:
+            extra.append("--yes-erase")
+        sys.exit(run_unbrick(extra))
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ PID 0x1337) using an in-memory volatile copy-on-write (COW) overlay:
   - Supports EP0 diagnostics (--telemetry, --log, --reboot) and dynamic
     endpoint discovery from the device's USB configuration descriptor.
 """
+from __future__ import annotations
 import argparse
 from pathlib import Path
 import struct

@@ -7,6 +7,7 @@ This lets users enable real-hardware Bluetooth (audio, HID, Personal Hotspot)
 by extracting the firmware directly from their connected iPod's RetailOS image
 at build time.
 """
+from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path

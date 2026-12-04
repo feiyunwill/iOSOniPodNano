@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """USB DFU client for N31 U-Boot (VID 0x05ac, PID 0xff00)."""
+from __future__ import annotations
 import argparse
 from pathlib import Path
 import struct
 import sys
 import time
-import usb.core
-import usb.util
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import usb_host  # noqa: E402  (vendored pyusb + bundled libusb)
+import usb.core  # noqa: E402
+import usb.util  # noqa: E402
 
 VID = 0x05ac
 PID = 0xff00
@@ -25,7 +29,7 @@ XFER_SIZE = 4096
 def find_device(timeout=15.0):
     deadline = time.monotonic() + timeout
     while True:
-        dev = usb.core.find(idVendor=VID, idProduct=PID)
+        dev = usb.core.find(idVendor=VID, idProduct=PID, backend=usb_host.backend())
         if dev is not None:
             return dev
         if time.monotonic() >= deadline:

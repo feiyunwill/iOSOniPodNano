@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Remote USB EP0 control & diagnostics for iOS on real iPod nano 7G (05ac:1337)."""
+from __future__ import annotations
 import sys
 import time
 from pathlib import Path

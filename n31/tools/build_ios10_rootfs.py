@@ -17,6 +17,7 @@ Usage:
         --out build/ios1034_clean.img \
         [--size-mb 2800]
 """
+from __future__ import annotations
 import argparse
 import os
 from pathlib import Path

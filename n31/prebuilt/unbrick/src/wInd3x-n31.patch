@@ -1,0 +1,68 @@
+diff --git a/pkg/dfu/dfu.go b/pkg/dfu/dfu.go
+index 25ed1f3..5f109be 100644
+--- a/pkg/dfu/dfu.go
++++ b/pkg/dfu/dfu.go
+@@ -148,6 +148,41 @@ func SendChunk(usb devices.Usb, c []byte, blockno uint16) error {
+ 	return nil
+ }
+ 
++// Recover brings a DFU target back to dfuIDLE before an image upload.
++//
++// Plain Clean() issues CLRSTATUS unconditionally. The DFU spec only defines
++// CLRSTATUS in dfuERROR, and the iPod nano 7G WTF may stall it in any other
++// state (libusb "pipe error"), e.g. when a host agent such as macOS
++// AMPDevicesAgent already started talking to the device. Fall back to the
++// state-aware GETSTATUS -> CLRSTATUS/ABORT sequence in that case.
++func Recover(usb devices.Usb) error {
++	cleanErr := Clean(usb)
++	if cleanErr == nil {
++		return nil
++	}
++	slog.Warn("DFU clean failed, recovering via GETSTATUS/ABORT", "err", cleanErr)
++	for i := 0; i < 10; i++ {
++		st, err := GetStatus(usb)
++		if err != nil {
++			time.Sleep(100 * time.Millisecond)
++			continue
++		}
++		switch st.State {
++		case StateIdle:
++			return nil
++		case StateError:
++			_ = ClearStatus(usb)
++		case StateDnBusy, StateManifest:
++			time.Sleep(st.Timeout + 10*time.Millisecond)
++			continue
++		default:
++			_, _ = usb.Control(0x21, uint8(RequestAbort), 0, 0, nil)
++		}
++		time.Sleep(50 * time.Millisecond)
++	}
++	return cleanErr
++}
++
+ type SendOption struct {
+ 	Progress  func(float32)
+ 	SkipClean bool
+@@ -166,7 +201,7 @@ func SendImage(usb devices.Usb, i []byte, version devices.DFUProtoVersion, opts
+ 	}
+ 
+ 	if !skipClean {
+-		if err := Clean(usb); err != nil {
++		if err := Recover(usb); err != nil {
+ 			return fmt.Errorf("clean: %w", err)
+ 		}
+ 	}
+diff --git a/pkg/exploit/exploit.go b/pkg/exploit/exploit.go
+index 96cf026..54d6de6 100644
+--- a/pkg/exploit/exploit.go
++++ b/pkg/exploit/exploit.go
+@@ -115,7 +115,7 @@ var ParametersForKind = map[devices.Kind]Parameters{
+ }
+ 
+ func RCE(usb devices.Usb, ep Parameters, payload, data []byte) ([]byte, error) {
+-	if err := usb.SetControlTimeout(time.Millisecond * 50); err != nil {
++	if err := usb.SetControlTimeout(time.Millisecond * 500); err != nil {
+ 		return nil, err
+ 	}
+ 

@@ -58,6 +58,7 @@ static struct n31_mbx_hw_buffers gBufs;
 static int gHwReady = 0;
 static int gIsNanoEmu = 0;
 static int gPfxPending = 1;
+static uint32_t gLastRegionWord = 0;
 static uint32_t gScenesSinceRearm = 0;
 static uint32_t gScenesOk = 0;
 static uint32_t gScenesFail = 0;
@@ -530,6 +531,7 @@ static int mbx_core_reinit(int reset_mode)
         return 0;
     }
     gPfxPending = 1;
+    gLastRegionWord = 0;
     gScenesSinceRearm = 0;
     return 1;
 }
@@ -1066,6 +1068,7 @@ int n31_mbx_kick_gles_scene(const uint32_t *cc,
             ++gScenesFail;
             return pr;
         }
+        gLastRegionWord = region_word;
         mbx_dsb();
     } else if (!gPfxPending) {
         mbx_wake();
@@ -1087,6 +1090,7 @@ int n31_mbx_kick_gles_scene(const uint32_t *cc,
                     ++gScenesFail;
                     return -5;
                 }
+                gLastRegionWord = region_word;
             }
         }
     } else {
@@ -1151,6 +1155,15 @@ int n31_mbx_kick_gles_scene(const uint32_t *cc,
                   ta_nwords ? ta_words[0] : 0u);
         }
         err = mbx_emit_preserve_quad(cc, region_word, &pushed, &bells);
+        if (!err) gLastRegionWord = region_word;
+    } else if (!gIsNanoEmu && region_word != gLastRegionWord) {
+        /* Update TA region clip when render target dimensions change (e.g. offscreen FBO <-> FB). */
+        uint32_t reg_pkt[2] = { 0x10000010u, region_word };
+        err = mbx_fifo_push_block(reg_pkt, 2u);
+        if (!err) {
+            pushed += 2u;
+            gLastRegionWord = region_word;
+        }
     }
 
     while (i < ta_nwords && !err) {

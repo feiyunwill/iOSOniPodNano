@@ -1,0 +1,9 @@
+# iPod nano 7G recovery (./start unbrick): let the logged-in user talk to the
+# iPod in BootROM DFU (05ac:1234), WTF (05ac:1249/124a) and U-Boot DFU
+# (05ac:ff00) without sudo.
+#   sudo cp n31/prebuilt/unbrick/70-ipod-nano-dfu.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1234", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1249", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="124a", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="ff00", MODE="0660", TAG+="uaccess"

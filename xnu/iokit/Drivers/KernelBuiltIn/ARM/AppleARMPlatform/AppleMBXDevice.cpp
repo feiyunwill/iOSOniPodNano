@@ -1998,6 +1998,15 @@ void AppleMBXContextUserClient::executeCommandBuffer(int idx)
                 bzero(norm_cc, sizeof(norm_cc));
                 const uint32_t *b = &p32[legacy_base / 4u];
                 norm_cc[0x00 / 4] = p32[0];
+                if (legacy_base == 0x14u) {
+                    /* iOS 3.1.3 places ISP depth/color background words at +0x04..+0x10
+                     * and trailing clear/preserve flags at +0x78 (b[0x64/4]). */
+                    norm_cc[0x04 / 4] = p32[0x04 / 4];
+                    norm_cc[0x08 / 4] = p32[0x08 / 4];
+                    norm_cc[0x0c / 4] = p32[0x0c / 4];
+                    norm_cc[0x10 / 4] = p32[0x10 / 4];
+                    norm_cc[0x8c / 4] = b[0x64 / 4];
+                }
                 norm_cc[0x3c / 4] = b[0x00 / 4]; /* CORE(0x84c) w<<16 */
                 norm_cc[0x40 / 4] = b[0x04 / 4]; /* CORE(0x850) h<<16 */
                 norm_cc[0x44 / 4] = b[0x08 / 4]; /* CORE(0x854) 1e-5f */

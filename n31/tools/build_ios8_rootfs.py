@@ -16,6 +16,7 @@ Usage:
         --out /tmp/ios841_clean.img \
         [--size-mb 2600]
 """
+from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
